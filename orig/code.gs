@@ -101,7 +101,7 @@ var WKM_APP = (function () {
   function props(){ return PropertiesService.getScriptProperties(); }
   function book(){ return cache.book || (cache.book=SpreadsheetApp.openById(BOOK_ID)); }
   function sheet(k){ var sh=book().getSheetByName(S[k]); if(!sh) throw Error(S[k]+'がありません。WKM_setupを実行してください。'); return sh; }
-  function rows(k){ var sh=sheet(k), n=sh.getLastRow(); if(n<2) return []; return sh.getRange(2,1,n-1,H[k].length).getValues(); }
+  function rows(k){ if(cache.frozenRows&&cache.frozenRows[k]) return cache.frozenRows[k]; var sh=sheet(k), n=sh.getLastRow(); if(n<2) return []; return sh.getRange(2,1,n-1,H[k].length).getValues(); }
   function safe(v){ if(typeof v==='string' && /^[=+@]/.test(v)) return "'"+v; return v===undefined||v===null?'':v; }
   function append(k,a){ var sh=sheet(k);if(sh.getLastRow()+1>sh.getMaxRows())sh.insertRowsAfter(sh.getMaxRows(),500); sh.getRange(sh.getLastRow()+1,1,1,H[k].length).setValues([a.map(safe)]); }
   function text(x){ return x===null||x===undefined?'':String(x).trim(); }
@@ -560,7 +560,10 @@ var WKM_APP = (function () {
     if(meetingMode(c))ms.filter(function(m){return m.error||m.p.end>=plus(day,-7);}).forEach(function(m){out.push([m.when,'\u4f1a\u8b70\u5f8c\u901a\u77e5',periodLabel(m.p),everybody,meetingStatus(m,at),m.source,'\u7d42\u4e86\u4e88\u5b9a+'+meetingDelay(c)+'\u5206\u4ee5\u964d\u3001\u4f1a\u8b70\u7d42\u4e86\u30fb\u5165\u529b\u5b8c\u4e86\u78ba\u8a8d\u5f8c',stamp(),VERSION]);});
     return out.sort(function(a,b){return (a[0]||'9999').localeCompare(b[0]||'9999')||a[2].localeCompare(b[2]);});
   }
-  function writeSchedule(){
+  // 2026-10-14 perf: the schedule rebuild never writes logs/people/config, so read each sheet once
+  // for the whole rebuild instead of once per status lookup (hundreds of reads exceeded 6 minutes).
+  function writeSchedule(){cache.frozenRows={};try{['logs','people','config'].forEach(function(k){cache.frozenRows[k]=rows(k);});return writeScheduleOnce();}finally{delete cache.frozenRows;}}
+  function writeScheduleOnce(){
     var sh=book().getSheetByName(SCHEDULE_NAME);if(!sh)sh=book().insertSheet(SCHEDULE_NAME);
     if(sh.getLastRow()&&sh.getRange(1,1,1,9).getValues()[0].join('|')!==SCHEDULE_HEADERS.join('|'))throw Error(SCHEDULE_NAME+': \u540c\u540d\u30b7\u30fc\u30c8\u306e\u5217\u3092\u78ba\u8a8d');
     var data=scheduleRows();if(sh.getMaxRows()<data.length+1)sh.insertRowsAfter(sh.getMaxRows(),data.length+1-sh.getMaxRows());
