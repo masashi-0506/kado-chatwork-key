@@ -246,7 +246,7 @@ test('決定・退職の通知の送り先は今までどおり（なければ 4
   assert.equal(b.calls[0].url, 'https://api.chatwork.com/v2/rooms/999/messages');
 });
 
-test('道具：直す前のコードに当てると、src と同じものができる', () => {
+test('道具：直す前のコードに当てると、鍵の直しが入った本番（base）と同じものができる', () => {
   const { execFileSync } = require('node:child_process');
   const fs = require('node:fs');
   const os = require('node:os');
@@ -255,8 +255,8 @@ test('道具：直す前のコードに当てると、src と同じものがで�
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'kck-'));
   try {
     execFileSync('python3', ['-I', path.join(root, 'tools', 'apply_key_fix.py'), path.join(root, 'orig', 'code.gs'), path.join(root, 'orig', 'taskassist.gs'), out]);
-    assert.equal(fs.readFileSync(path.join(out, 'code.gs'), 'utf8'), fs.readFileSync(path.join(root, 'src', 'code.gs'), 'utf8'));
-    assert.equal(fs.readFileSync(path.join(out, 'taskassist.gs'), 'utf8'), fs.readFileSync(path.join(root, 'src', 'taskassist.gs'), 'utf8'));
+    assert.equal(fs.readFileSync(path.join(out, 'code.gs'), 'utf8'), fs.readFileSync(path.join(root, 'base', 'code.gs'), 'utf8'));
+    assert.equal(fs.readFileSync(path.join(out, 'taskassist.gs'), 'utf8'), fs.readFileSync(path.join(root, 'base', 'taskassist.gs'), 'utf8'));
   } finally { fs.rmSync(out, { recursive: true, force: true }); }
 });
 
