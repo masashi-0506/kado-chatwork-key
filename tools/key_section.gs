@@ -73,6 +73,15 @@ function WKM_keyAccount_(token) {
 }
 
 
+// 動かした人が持っている予約の関数の名前（ほかの人の予約は見えない）
+function WKM_keyTriggers_() {
+
+  return ScriptApp.getProjectTriggers().map(function(trigger) {
+    return trigger.getHandlerFunction();
+  });
+}
+
+
 function WKM_keyCheckAi_(token) {
 
   const account =
@@ -97,8 +106,6 @@ function WKM_keyCheckAi_(token) {
  *************************************************/
 function WKM_keyStore() {
 
-  WKM_keyOwnerCheck_();
-
   const props =
     PropertiesService.getScriptProperties();
 
@@ -106,6 +113,8 @@ function WKM_keyStore() {
     props.getProperty(WKM_KEY_NEW_);
 
   try {
+
+    WKM_keyOwnerCheck_();
 
     const token =
       String(
@@ -159,6 +168,14 @@ function WKM_keyRemoveShared() {
 
   WKM_keyCheckAi_(token);
 
+  // 編集時の予約は、作った人のユーザー プロパティを読む。持ち主が違うと、消したあと止まる
+  if (WKM_keyTriggers_().indexOf('notifyRetirementEdit') < 0) {
+    throw new Error(
+      'このアカウントは決定・退職の通知の予約（notifyRetirementEdit）を持っていません。' +
+      '「トリガー」の画面で持ち主を確かめてください。消しません。'
+    );
+  }
+
   const props =
     PropertiesService.getScriptProperties();
 
@@ -195,6 +212,7 @@ function WKM_keyStatus() {
     shared: !!(props.getProperty('WKM_CHATWORK_TOKEN') || props.getProperty('CHATWORK_TOKEN')),
     accountId: '',
     accountName: '',
+    triggers: WKM_keyTriggers_(),
     error: ''
   };
 

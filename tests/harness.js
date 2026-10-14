@@ -78,6 +78,8 @@ function makeEnv(opts) {
       formatDate: (d, tz, pat) => new Date(new Date(d).getTime() + 9 * 3600000).toISOString().replace('T', ' ').slice(0, pat && pat.length <= 10 ? 10 : 19),
     },
     SpreadsheetApp: { openById: () => book, getActiveSpreadsheet: () => book, flush() {} },
+    // 動かした人の予約だけが返る（Apps Script と同じ）
+    ScriptApp: { getProjectTriggers: () => (opts.triggers || ['notifyRetirementEdit', 'WKM_tick', 'WKM_tasksTick']).map((f) => ({ getHandlerFunction: () => f })) },
     UrlFetchApp: {
       fetch(url, o) {
         calls.push({ url, opt: o || {} });

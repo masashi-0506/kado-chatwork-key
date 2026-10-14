@@ -193,3 +193,83 @@ test('鍵の確認：鍵がどこにも無ければ、Chatwork に聞かずに�
   assert.equal(s.place, 'none');
   assert.equal(env.calls.length, 0);
 });
+
+// ---------- 点検のあとに足した試験 ----------
+
+test('鍵をしまう：新しい鍵と今の鍵の両方があれば、新しい鍵をしまう', () => {
+  const env = makeEnv({ script: { WKM_NEW_CHATWORK_TOKEN: KEY_NEW, WKM_CHATWORK_TOKEN: KEY_OLD, CHATWORK_TOKEN: KEY_OLD } });
+  load(env, CODE).WKM_keyStore();
+  assert.equal(env.user.getProperty('WKM_CHATWORK_TOKEN'), KEY_NEW);
+});
+
+test('鍵をしまう：持ち主でない人が動かしても、共有の場所に置いた新しい鍵は消す', () => {
+  const env = makeEnv({ email: 'm44468008@gmail.com', script: { WKM_NEW_CHATWORK_TOKEN: KEY_NEW } });
+  assert.throws(() => load(env, CODE).WKM_keyStore(), /ma44468008/);
+  assert.equal(env.script.getProperty('WKM_NEW_CHATWORK_TOKEN'), null);
+  assert.equal(env.user.getProperty('WKM_CHATWORK_TOKEN'), null);
+});
+
+test('鍵をしまう：うまくいかなかったときのエラーの文に、鍵の値を入れない', () => {
+  [{ meCode: 401 }, { me: MAEDA_ID }].forEach((o) => {
+    const env = makeEnv(Object.assign({ script: { WKM_NEW_CHATWORK_TOKEN: KEY_NEW } }, o));
+    let msg = '';
+    try { load(env, CODE).WKM_keyStore(); } catch (e) { msg = String(e.message) + String(e.stack); }
+    assert.ok(msg && !msg.includes(KEY_NEW), msg);
+    env.logs.forEach((l) => assert.ok(!l.includes(KEY_NEW), l));
+  });
+});
+
+test('共有の鍵を消す：動かした人が決定・退職の通知の予約を持っていなければ消さない', () => {
+  const env = makeEnv({ triggers: ['WKM_tick', 'WKM_tasksTick'], user: { WKM_CHATWORK_TOKEN: KEY_USER }, script: { CHATWORK_TOKEN: KEY_OLD } });
+  assert.throws(() => load(env, CODE).WKM_keyRemoveShared(), /notifyRetirementEdit/);
+  assert.equal(env.script.getProperty('CHATWORK_TOKEN'), KEY_OLD);
+});
+
+test('鍵の確認：動かした人の予約の一覧も出す', () => {
+  const env = makeEnv({ user: { WKM_CHATWORK_TOKEN: KEY_USER } });
+  const s = load(env, CODE).WKM_keyStatus();
+  assert.deepEqual(s.triggers.slice().sort(), ['WKM_tasksTick', 'WKM_tick', 'notifyRetirementEdit']);
+});
+
+test('週次の点検：鍵が無いときの文は「この実行アカウントでは読めない」と分かる言い方にする', () => {
+  const env = makeEnv({ sheets: weeklySheets() });
+  const issues = load(env, CODE).WKM_APP._test.routeIssues();
+  assert.ok(issues.some((s) => /この実行アカウント/.test(s)), issues.join(' / '));
+});
+
+test('決定・退職の通知の送り先は今までどおり（なければ 447913251、CHATWORK_ROOM_ID があればそちら）', () => {
+  const a = makeEnv({ user: { WKM_CHATWORK_TOKEN: KEY_USER } });
+  load(a, CODE).sendChatwork_('見本');
+  assert.equal(a.calls[0].url, 'https://api.chatwork.com/v2/rooms/447913251/messages');
+  const b = makeEnv({ user: { WKM_CHATWORK_TOKEN: KEY_USER }, script: { CHATWORK_ROOM_ID: '999' } });
+  load(b, CODE).sendChatwork_('見本');
+  assert.equal(b.calls[0].url, 'https://api.chatwork.com/v2/rooms/999/messages');
+});
+
+test('道具：直す前のコードに当てると、src と同じものができる', () => {
+  const { execFileSync } = require('node:child_process');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const root = path.join(__dirname, '..');
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'kck-'));
+  try {
+    execFileSync('python3', ['-I', path.join(root, 'tools', 'apply_key_fix.py'), path.join(root, 'orig', 'code.gs'), path.join(root, 'orig', 'taskassist.gs'), out]);
+    assert.equal(fs.readFileSync(path.join(out, 'code.gs'), 'utf8'), fs.readFileSync(path.join(root, 'src', 'code.gs'), 'utf8'));
+    assert.equal(fs.readFileSync(path.join(out, 'taskassist.gs'), 'utf8'), fs.readFileSync(path.join(root, 'src', 'taskassist.gs'), 'utf8'));
+  } finally { fs.rmSync(out, { recursive: true, force: true }); }
+});
+
+test('道具：共有の鍵を読む場所が残っていたら止まる', () => {
+  const { execFileSync } = require('node:child_process');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const root = path.join(__dirname, '..');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kck-'));
+  try {
+    const bad = path.join(tmp, 'code.gs');
+    fs.writeFileSync(bad, fs.readFileSync(path.join(root, 'orig', 'code.gs'), 'utf8') + "\nfunction extra_(){return PropertiesService.getScriptProperties().getProperty('CHATWORK_TOKEN');}\n");
+    assert.throws(() => execFileSync('python3', ['-I', path.join(root, 'tools', 'apply_key_fix.py'), bad, path.join(root, 'orig', 'taskassist.gs'), path.join(tmp, 'out')], { stdio: 'pipe' }));
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});

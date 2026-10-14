@@ -128,7 +128,7 @@ var WKM_APP = (function () {
   function actionList(r,week){var out=[];[5,7,9].forEach(function(i){if(text(r[i])){var due=iso(r[i+1]);if(due<week||due>plus(week,6))throw Error(text(r[1])+': 行動期限は対象週内に設定');out.push({body:text(r[i]),due:due,slot:(i-3)/2});}else if(text(r[i+1]))throw Error('行動なしの期限があります');});return out;}
   function targetWeek(){return iso(settings().PREVIEW_WEEK);}
   function lock(fn){var l=LockService.getScriptLock();if(!l.tryLock(5000))return;try{cache={};return fn();}finally{l.releaseLock();}}
-  function apiToken(){var token=WKM_chatworkToken_();if(!token)throw Error('Chatworkの鍵がありません（WKM_keyStatusで確認）');return token;}
+  function apiToken(){var token=WKM_chatworkToken_();if(!token)throw Error('この実行アカウントではChatworkの鍵を読めません（予約の持ち主で動かす・WKM_keyStatusで確認）');return token;}
   function idOK(s){return /^[1-9]\d*$/.test(text(s));}
   function defaultRoom(c){return c.DEFAULT_ROOM_ID||props().getProperty('CHATWORK_ROOM_ID')||'';}
   function destination(p,kind,c){var room=kind==='MANAGER'?c.MANAGER_ROOM_ID:kind==='EXEC'?c.EXEC_ROOM_ID:(p.room||defaultRoom(c));return {id:p.id,room:room,name:p.name};}
@@ -330,7 +330,7 @@ var WKM_APP = (function () {
   }
   function routeIssues(){
     var c=settings(),pp=persons().filter(function(p){return p.enabled;}),out=[],ids={};
-    if(!WKM_chatworkToken_())out.push('Chatworkの鍵: 予約の持ち主のアカウントにありません（WKM_keyStatusで確認）。');
+    if(!WKM_chatworkToken_())out.push('Chatworkの鍵: この実行アカウントでは読めません（予約の持ち主で動かしてください・WKM_keyStatusで確認）。');
     if(!pp.some(function(p){return p.role===MANAGER;}))out.push('有効な部長が未設定です。');if(!pp.some(function(p){return p.role===EXEC;}))out.push('有効な社長が未設定です。');
     pp.forEach(function(p){
       if(!idOK(p.id))out.push(p.name+': Chatwork_ID 未設定');else{if(ids[p.id])out.push(p.name+': Chatwork_ID 重複');ids[p.id]=true;}
@@ -786,7 +786,7 @@ function sendChatwork_(message) {
 
   if (!token) {
     throw new Error(
-      'Chatworkの鍵がありません（WKM_keyStatusで確認）。'
+      'この実行アカウントではChatworkの鍵を読めません（WKM_keyStatusで確認）。'
     );
   }
 
@@ -961,6 +961,15 @@ function WKM_keyAccount_(token) {
 }
 
 
+// 動かした人が持っている予約の関数の名前（ほかの人の予約は見えない）
+function WKM_keyTriggers_() {
+
+  return ScriptApp.getProjectTriggers().map(function(trigger) {
+    return trigger.getHandlerFunction();
+  });
+}
+
+
 function WKM_keyCheckAi_(token) {
 
   const account =
@@ -985,8 +994,6 @@ function WKM_keyCheckAi_(token) {
  *************************************************/
 function WKM_keyStore() {
 
-  WKM_keyOwnerCheck_();
-
   const props =
     PropertiesService.getScriptProperties();
 
@@ -994,6 +1001,8 @@ function WKM_keyStore() {
     props.getProperty(WKM_KEY_NEW_);
 
   try {
+
+    WKM_keyOwnerCheck_();
 
     const token =
       String(
@@ -1047,6 +1056,14 @@ function WKM_keyRemoveShared() {
 
   WKM_keyCheckAi_(token);
 
+  // 編集時の予約は、作った人のユーザー プロパティを読む。持ち主が違うと、消したあと止まる
+  if (WKM_keyTriggers_().indexOf('notifyRetirementEdit') < 0) {
+    throw new Error(
+      'このアカウントは決定・退職の通知の予約（notifyRetirementEdit）を持っていません。' +
+      '「トリガー」の画面で持ち主を確かめてください。消しません。'
+    );
+  }
+
   const props =
     PropertiesService.getScriptProperties();
 
@@ -1083,6 +1100,7 @@ function WKM_keyStatus() {
     shared: !!(props.getProperty('WKM_CHATWORK_TOKEN') || props.getProperty('CHATWORK_TOKEN')),
     accountId: '',
     accountName: '',
+    triggers: WKM_keyTriggers_(),
     error: ''
   };
 
