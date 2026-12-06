@@ -598,14 +598,21 @@ var WKM_APP = (function () {
       [[MANAGER,'MANAGER'],[EXEC,'EXEC']].forEach(function(a){persons().filter(function(x){return x.enabled&&x.role===a[0];}).forEach(function(p){rows.push([stamp(),'MEETING_'+a[1],p.name,destination(p,a[1],c).room,summaryBody(s,a[1],m.endText.slice(0,10)<m.p.week?'MON':'FRI'),note]);});});
     });return rows;
   }
-  function tick(){return lock(function(){
+  // 連続停止だけを別プロパティで見守る。知らせの失敗は本来の処理に影響させない。
+  function healthKind(e){var m=String(e&&e.message||e);return /Routing changed|Routes changed|Monthly header changed/i.test(m)?'設定の変更':/server error|Service[\s\S]*(?:timed out|failed|unavailable)/i.test(m)?'Google側':'そのほか';}
+  function healthNotice(body){api('/rooms/'+(props().getProperty('CHATWORK_ERROR_ROOM_ID')||'450349792')+'/messages','post',{body:'【週次の目標・行動の通知】本体（15分ごと）'+body});}
+  function healthFailure(kind){try{var p=props(),k='WKM_HEALTH_TICK_',n=Number(p.getProperty(k+'FAILURES')||0)+1;p.setProperty(k+'FAILURES',String(n));p.setProperty(k+'KIND',kind);if(n>=3&&p.getProperty(k+'NOTIFIED')!=='1'){healthNotice('が'+n+'回続けて止まりました（種類：'+kind+'）。実行数の画面で確かめてください：https://script.google.com/home/projects/'+ScriptApp.getScriptId()+'/executions');p.setProperty(k+'NOTIFIED','1');}}catch(ignore){}}
+  function healthStart(){try{var p=props(),k='WKM_HEALTH_TICK_';if(p.getProperty(k+'RUNNING_AT'))healthFailure('時間切れ');p.setProperty(k+'RUNNING_AT',String(Date.now()));}catch(ignore){}}
+  function healthFinish(ok,e){try{var p=props(),k='WKM_HEALTH_TICK_';p.deleteProperty(k+'RUNNING_AT');if(!ok){healthFailure(healthKind(e));return;}if(p.getProperty(k+'NOTIFIED')==='1'){try{healthNotice('が直りました（続けて止まっていた回数：'+Number(p.getProperty(k+'FAILURES')||0)+'）');}catch(ignore){}}p.deleteProperty(k+'FAILURES');p.deleteProperty(k+'KIND');p.deleteProperty(k+'NOTIFIED');}catch(ignore){}}
+  function healthRun(fn){healthStart();var result;try{result=fn();}catch(e){healthFinish(false,e);throw e;}healthFinish(true);return result;}
+  function tick(){return lock(function(){return healthRun(function(){
     // 2026-12-06 perf: tick paths never write source headings; discard even on early exit or error.
     cache.scheduleHeadings={};try{
     if(!enabledNow())return;
     if(props().getProperty('WKM_ROUTES')!==routeSignature())throw Error('Routing changed. WKM_connectionCheck / WKM_start required.');
     try{processMeetings();calendarTickUnlocked();}finally{if(Date.now()-Number(props().getProperty('WKM_SCHEDULE_REFRESH_AT')||0)>55*60000)writeSchedule();}
     }finally{delete cache.scheduleHeadings;}
-  });}
+  });});}
 
   // v1.4.2: optional date/time overrides for mid-period review notifications.
   // Blank dates retain the existing Wednesday schedule and existing delivery keys.
