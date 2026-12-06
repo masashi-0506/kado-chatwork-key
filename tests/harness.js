@@ -87,7 +87,7 @@ function makeEnv(opts) {
     LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} }) },
     Utilities: {
       sleep() {},
-      formatDate: (d, tz, pat) => new Date(new Date(d).getTime() + 9 * 3600000).toISOString().replace('T', ' ').slice(0, pat ? pat.length : 19),
+      formatDate: (d, tz, pat) => { const s = new Date(new Date(d).getTime() + 9 * 3600000).toISOString().replace('T', ' '); return pat === 'HH:mm' ? s.slice(11, 16) : s.slice(0, pat ? pat.length : 19); },
     },
     SpreadsheetApp: { openById: () => book, getActiveSpreadsheet: () => book, flush() {} },
     // 動かした人の予約だけが返る（Apps Script と同じ）
