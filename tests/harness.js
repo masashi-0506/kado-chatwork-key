@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const crypto = require('node:crypto');
 
 const SRC = path.join(__dirname, '..', 'src');
 const OWNER = 'ma44468008@gmail.com';
@@ -87,7 +88,9 @@ function makeEnv(opts) {
     LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} }) },
     Utilities: {
       sleep() {},
-      formatDate: (d, tz, pat) => { const s = new Date(new Date(d).getTime() + 9 * 3600000).toISOString().replace('T', ' '); return pat === 'HH:mm' ? s.slice(11, 16) : s.slice(0, pat ? pat.length : 19); },
+      DigestAlgorithm: { SHA_256: 'sha256' }, Charset: { UTF_8: 'utf8' },
+      computeDigest: (algorithm, value, charset) => Array.from(crypto.createHash(algorithm).update(value, charset).digest()),
+      formatDate: (d, tz, pat) => { const s = new Date(new Date(d).getTime() + 9 * 3600000).toISOString().replace('T', ' '); return pat === 'H' ? String(Number(s.slice(11, 13))) : pat === 'm' ? String(Number(s.slice(14, 16))) : pat === 'HH:mm' ? s.slice(11, 16) : s.slice(0, pat ? pat.length : 19); },
     },
     SpreadsheetApp: { openById: () => book, getActiveSpreadsheet: () => book, flush() {} },
     // 動かした人の予約だけが返る（Apps Script と同じ）

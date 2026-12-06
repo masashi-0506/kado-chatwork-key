@@ -85,7 +85,7 @@ var WKM_APP = (function () {
     if(n!==undefined)return sh.getRange(r,col,n);
     return sh.getRange(r,col);
   }
-  // 2026-12-06 perf: cache source headings only during a schedule rebuild.
+  // 2026-12-06 perf: cache source headings only during a tick or schedule rebuild.
   function scheduleHeading(sh,a1){if(!cache.scheduleHeadings)return sourceRange(sh,a1).getValue();var name=sh.getName(),a=cache.scheduleHeadings[name]||(cache.scheduleHeadings[name]={});if(!Object.prototype.hasOwnProperty.call(a,a1))a[a1]=sourceRange(sh,a1).getValue();return a[a1];}
   function sourceRowHeights(sh,row,n,height){return sh.setRowHeights(row+sourceOffset(sh),n,height);}
   function sourceFormula(sh,formula){return sourceA1(sh,formula);}
@@ -599,9 +599,12 @@ var WKM_APP = (function () {
     });return rows;
   }
   function tick(){return lock(function(){
+    // 2026-12-06 perf: tick paths never write source headings; discard even on early exit or error.
+    cache.scheduleHeadings={};try{
     if(!enabledNow())return;
     if(props().getProperty('WKM_ROUTES')!==routeSignature())throw Error('Routing changed. WKM_connectionCheck / WKM_start required.');
     try{processMeetings();calendarTickUnlocked();}finally{if(Date.now()-Number(props().getProperty('WKM_SCHEDULE_REFRESH_AT')||0)>55*60000)writeSchedule();}
+    }finally{delete cache.scheduleHeadings;}
   });}
 
   // v1.4.2: optional date/time overrides for mid-period review notifications.
