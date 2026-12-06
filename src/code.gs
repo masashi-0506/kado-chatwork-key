@@ -85,6 +85,8 @@ var WKM_APP = (function () {
     if(n!==undefined)return sh.getRange(r,col,n);
     return sh.getRange(r,col);
   }
+  // 2026-12-06 perf: cache source headings only during a schedule rebuild.
+  function scheduleHeading(sh,a1){if(!cache.scheduleHeadings)return sourceRange(sh,a1).getValue();var name=sh.getName(),a=cache.scheduleHeadings[name]||(cache.scheduleHeadings[name]={});if(!Object.prototype.hasOwnProperty.call(a,a1))a[a1]=sourceRange(sh,a1).getValue();return a[a1];}
   function sourceRowHeights(sh,row,n,height){return sh.setRowHeights(row+sourceOffset(sh),n,height);}
   function sourceFormula(sh,formula){return sourceA1(sh,formula);}
   function sourceRef(name,col,row){
@@ -461,7 +463,7 @@ var WKM_APP = (function () {
     if(cache.meetingEntries)return cache.meetingEntries;
     var bySheet={},all=[],delay=meetingDelay(settings());
     calendarEntries().forEach(function(p){
-      var sh=book().getSheetByName(p.sheet);if(sourceRange(sh,'A48').getValue()!==MEETING_TITLE)return;
+      var sh=book().getSheetByName(p.sheet);if(scheduleHeading(sh,'A48')!==MEETING_TITLE)return;
       if(!bySheet[p.sheet])bySheet[p.sheet]=sourceRange(sh,49,1,12,18).getValues();
       MEETING_ROWS.forEach(function(row,i){var a=bySheet[p.sheet],v=a[row-49][p.col-1];if(!text(v))return;
         var m={p:p,slot:i+1,row:row,key:p.week+'|'+(i+1),source:sourceRef(p.sheet,p.col,row),ready:a[row-48][p.col-1]===true,error:''};
@@ -568,17 +570,24 @@ var WKM_APP = (function () {
   }
   // 2026-10-14 perf: the schedule rebuild never writes logs/people/config, so read each sheet once
   // for the whole rebuild instead of once per status lookup (hundreds of reads exceeded 6 minutes).
-  function writeSchedule(){cache.frozenRows={};try{['logs','people','config'].forEach(function(k){cache.frozenRows[k]=rows(k);});return writeScheduleOnce();}finally{delete cache.frozenRows;}}
+  function writeSchedule(){cache.frozenRows={};cache.scheduleHeadings={};try{['logs','people','config'].forEach(function(k){cache.frozenRows[k]=rows(k);});return writeScheduleOnce();}finally{delete cache.frozenRows;delete cache.scheduleHeadings;}}
   function writeScheduleOnce(){
-    var sh=book().getSheetByName(SCHEDULE_NAME);if(!sh)sh=book().insertSheet(SCHEDULE_NAME);
+    var started=Date.now(),sh=book().getSheetByName(SCHEDULE_NAME);if(!sh)sh=book().insertSheet(SCHEDULE_NAME);
     if(sh.getLastRow()&&sh.getRange(1,1,1,9).getValues()[0].join('|')!==SCHEDULE_HEADERS.join('|'))throw Error(SCHEDULE_NAME+': \u540c\u540d\u30b7\u30fc\u30c8\u306e\u5217\u3092\u78ba\u8a8d');
-    var data=scheduleRows();if(sh.getMaxRows()<data.length+1)sh.insertRowsAfter(sh.getMaxRows(),data.length+1-sh.getMaxRows());
+    // 2026-12-06 perf: finish status reads before any schedule or source cell writes.
+    var data=scheduleRows(),updates=[],bySheet={};
+    function statusCell(name,row,col,value){var a=bySheet[name];if(!a)a=bySheet[name]={sh:book().getSheetByName(name),first:row,last:row};a.first=Math.min(a.first,row);a.last=Math.max(a.last,row);var cell={row:row,col:col,value:value};updates.push({sheet:a,cell:cell});}
+    meetingEntries().forEach(function(m){statusCell(m.p.sheet,m.row+3,m.p.col,meetingStatus(m,Date.now()));});
+    calendarEntries().forEach(function(p){var entries=midReviews(p),byRow={};entries.forEach(function(e){byRow[e.row]=e;});var source=book().getSheetByName(p.sheet);if(scheduleHeading(source,'A61')===MID_TITLE)MID_ROWS.forEach(function(row){statusCell(p.sheet,row+1,p.col,byRow[row]?midStatus(p,byRow[row]):'');});});
+    Object.keys(bySheet).forEach(function(name){var a=bySheet[name];a.current=sourceRange(a.sh,a.first,4,a.last-a.first+1,13).getValues();});
+    var readAt=Date.now();if(sh.getMaxRows()<data.length+1)sh.insertRowsAfter(sh.getMaxRows(),data.length+1-sh.getMaxRows());
     if(sh.getLastRow()>1)sh.getRange(2,1,sh.getLastRow()-1,9).clearContent();sh.getRange(1,1,1,9).setValues([SCHEDULE_HEADERS]);
     if(data.length)sh.getRange(2,1,data.length,9).setValues(data.map(function(r){return r.map(safe);}));
     sh.setFrozenRows(1);sh.setHiddenGridlines(true);sh.getRange(1,1,Math.max(1,data.length+1),9).setFontFamily('Arial').setFontSize(10).setWrap(true).setVerticalAlignment('top');
     sh.getRange(1,1,1,9).setFontWeight('bold').setBackground('#e8edf2');[170,175,340,200,300,245,345,175,135].forEach(function(v,i){sh.setColumnWidth(i+1,v);});sh.setRowHeights(1,Math.max(1,data.length+1),52);
-    meetingEntries().forEach(function(m){sourceRange(book().getSheetByName(m.p.sheet),m.row+3,m.p.col).setValue(safe(meetingStatus(m,Date.now())));});
-    calendarEntries().forEach(function(p){var entries=midReviews(p),byRow={};entries.forEach(function(e){byRow[e.row]=e;});var sh=book().getSheetByName(p.sheet);if(sourceRange(sh,'A61').getValue()===MID_TITLE)MID_ROWS.forEach(function(row){sourceRange(sh,row+1,p.col).setValue(byRow[row]?safe(midStatus(p,byRow[row])):'');});});props().setProperty('WKM_SCHEDULE_REFRESH_AT',String(Date.now()));return data;
+    // 2026-12-06 perf: compare raw values because Sheets removes safe's leading apostrophe on read.
+    var tableAt=Date.now(),written=0;updates.forEach(function(u){var a=u.sheet,c=u.cell;if(String(a.current[c.row-a.first][c.col-4])!==String(c.value)){sourceRange(a.sh,c.row,c.col).setValue(safe(c.value));written++;}});
+    props().setProperty('WKM_SCHEDULE_REFRESH_AT',String(Date.now()));console.log('通知予定の作り直し: 読む '+((readAt-started)/1000).toFixed(1)+'秒・表 '+((tableAt-readAt)/1000).toFixed(1)+'秒・月のシート '+((Date.now()-tableAt)/1000).toFixed(1)+'秒（書いたマス '+written+'）');return data;
   }
   function schedule(){return lock(function(){var data=writeSchedule();console.log('\u901a\u77e5\u4e88\u5b9a\u3092\u66f4\u65b0\u3057\u307e\u3057\u305f\u3002'+NO_POST);return data.length;});}
   function meetingPreview(s){
@@ -602,7 +611,7 @@ var WKM_APP = (function () {
   function midReviews(p){
     if(!cache.midReviews)cache.midReviews={};if(cache.midReviews[p.week])return cache.midReviews[p.week];
     var sh=book().getSheetByName(p.sheet),out=[],hol=holidays(settings());
-    if(sourceRange(sh,'A61').getValue()!==MID_TITLE)return [];
+    if(scheduleHeading(sh,'A61')!==MID_TITLE)return [];
     var a=sourceRange(sh,62,p.col,6,1).getValues();
     MID_ROWS.forEach(function(row,i){var v=a[row-62][0];if(!text(v))return;
       var e={type:'WED',reviewSlot:i+1,row:row,source:sourceRef(p.sheet,p.col,row),error:''};

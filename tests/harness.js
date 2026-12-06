@@ -30,25 +30,36 @@ function makeProps(init) {
 function makeSheet(name, rows) {
   const r = (rows || []).map((x) => x.slice());
   const cell = (i, j) => { const v = (r[i] || [])[j]; return v === undefined || v === null ? '' : v; };
-  const put = (i, j, v) => { (r[i] = r[i] || [])[j] = v; };
-  return {
-    _rows: r,
+  const put = (i, j, v) => { (r[i] = r[i] || [])[j] = typeof v === 'string' ? v.replace(/^'(?=[=+@])/, '') : v; };
+  const sheet = {
+    _rows: r, _ops: [],
     getName: () => name,
-    getLastRow: () => r.length,
+    getLastRow: () => { let n = r.length; while (n && !(r[n - 1] || []).some((v) => v !== '' && v != null)) n--; return n; },
     getMaxRows: () => Math.max(r.length, 1000),
     insertRowsAfter() {},
     getRange(row, col, nr, nc) {
+      if (typeof row === 'string') {
+        const m = /^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/.exec(row);
+        if (!m) throw Error('Unsupported test range: ' + row);
+        const number = (s) => [...s].reduce((v, c) => v * 26 + c.charCodeAt(0) - 64, 0);
+        row = Number(m[2]); col = number(m[1]);
+        nr = m[4] ? Number(m[4]) - row + 1 : 1; nc = m[3] ? number(m[3]) - col + 1 : 1;
+      }
       nr = nr || 1; nc = nc || 1;
-      return {
-        getValues() { const out = []; for (let i = 0; i < nr; i++) { const line = []; for (let j = 0; j < nc; j++) line.push(cell(row - 1 + i, col - 1 + j)); out.push(line); } return out; },
-        getValue: () => cell(row - 1, col - 1),
-        setValue(v) { put(row - 1, col - 1, v); return this; },
-        setValues(vals) { vals.forEach((line, i) => line.forEach((v, j) => put(row - 1 + i, col - 1 + j, v))); return this; },
-        clearContent() { return this; },
-        setNumberFormat() { return this; },
+      const record = (type, method) => { const op = { sheet: name, type, method, row, col, nr, nc }; sheet._ops.push(op); if (sheet._trace) sheet._trace.push(op); };
+      const range = {
+        getValues() { record('read', 'getValues'); return Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => cell(row - 1 + i, col - 1 + j))); },
+        getValue() { record('read', 'getValue'); return cell(row - 1, col - 1); },
+        setValue(v) { record('write', 'setValue'); put(row - 1, col - 1, v); return this; },
+        setValues(vals) { record('write', 'setValues'); vals.forEach((line, i) => line.forEach((v, j) => put(row - 1 + i, col - 1 + j, v))); return this; },
+        clearContent() { record('write', 'clearContent'); for (let i = 0; i < nr; i++) for (let j = 0; j < nc; j++) put(row - 1 + i, col - 1 + j, ''); return this; },
       };
+      ['setNumberFormat', 'setFontFamily', 'setFontSize', 'setWrap', 'setVerticalAlignment', 'setFontWeight', 'setBackground'].forEach((k) => { range[k] = function () { return this; }; });
+      return range;
     },
   };
+  ['setFrozenRows', 'setHiddenGridlines', 'setColumnWidth', 'setRowHeights'].forEach((k) => { sheet[k] = function () { return this; }; });
+  return sheet;
 }
 
 // opts: script, user, email, me（/me が返す account_id）, meCode, sheets
@@ -59,11 +70,12 @@ function makeEnv(opts) {
   const calls = [];
   const logs = [];
   const sheets = {};
-  (opts.sheets || []).forEach((s) => { sheets[s.getName()] = s; });
+  const operations = [];
+  (opts.sheets || []).forEach((s) => { sheets[s.getName()] = s; s._trace = operations; });
   const book = {
     getSheetByName: (n) => sheets[n] || null,
     getSheets: () => Object.keys(sheets).map((k) => sheets[k]),
-    insertSheet: (n) => { sheets[n] = makeSheet(n, []); return sheets[n]; },
+    insertSheet: (n) => { sheets[n] = makeSheet(n, []); sheets[n]._trace = operations; return sheets[n]; },
   };
   const reply = (code, body) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(body) });
   const record = (...a) => logs.push(a.map(String).join(' '));
@@ -75,7 +87,7 @@ function makeEnv(opts) {
     LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} }) },
     Utilities: {
       sleep() {},
-      formatDate: (d, tz, pat) => new Date(new Date(d).getTime() + 9 * 3600000).toISOString().replace('T', ' ').slice(0, pat && pat.length <= 10 ? 10 : 19),
+      formatDate: (d, tz, pat) => new Date(new Date(d).getTime() + 9 * 3600000).toISOString().replace('T', ' ').slice(0, pat ? pat.length : 19),
     },
     SpreadsheetApp: { openById: () => book, getActiveSpreadsheet: () => book, flush() {} },
     // 動かした人の予約だけが返る（Apps Script と同じ）
@@ -90,12 +102,16 @@ function makeEnv(opts) {
       },
     },
   };
-  return { script, user, calls, logs, sheets, globals };
+  if (opts.now) {
+    const at = new Date(opts.now).getTime();
+    globals.Date = new Proxy(Date, { construct(target, args) { return new target(...(args.length ? args : [at])); }, get(target, key) { return key === 'now' ? () => at : Reflect.get(target, key); } });
+  }
+  return { script, user, calls, logs, sheets, globals, operations };
 }
 
-function load(env, files) {
+function load(env, files, dir = SRC) {
   const ctx = vm.createContext(Object.assign({}, env.globals));
-  files.forEach((f) => vm.runInContext(fs.readFileSync(path.join(SRC, f), 'utf8'), ctx, { filename: f }));
+  files.forEach((f) => vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f }));
   return ctx;
 }
 
